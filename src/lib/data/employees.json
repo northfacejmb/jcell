@@ -1,0 +1,17 @@
+[
+	{
+		"id": 1,
+		"name": "Alice",
+		"dept": "Engineering",
+		"salary": 95000,
+		"skills": ["TypeScript", "Rust"]
+	},
+	{ "id": 2, "name": "Bob", "dept": "Design", "salary": 80000, "skills": ["Figma", "CSS"] },
+	{
+		"id": 3,
+		"name": "Carol",
+		"dept": "Engineering",
+		"salary": 105000,
+		"skills": ["Go", "Kubernetes"]
+	}
+]

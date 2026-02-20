@@ -1,0 +1,4 @@
+[
+	{ "id": "Engineering", "budget": 500000, "headcount": 2 },
+	{ "id": "Design", "budget": 200000, "headcount": 1 }
+]

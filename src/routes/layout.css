@@ -1,0 +1,30 @@
+@import 'tailwindcss';
+
+@theme {
+	--color-background: oklch(100% 0 0);
+	--color-foreground: oklch(13.5% 0.041 263);
+	--color-muted: oklch(96.8% 0.006 264);
+	--color-muted-foreground: oklch(55.6% 0.023 264);
+	--color-border: oklch(91.1% 0.01 264);
+	--color-input: oklch(91.1% 0.01 264);
+	--color-ring: oklch(58.8% 0.24 264);
+	--color-primary: oklch(58.8% 0.24 264);
+	--color-primary-foreground: oklch(98.5% 0.003 264);
+	--color-accent: oklch(96.8% 0.006 264);
+	--color-accent-foreground: oklch(20.5% 0.041 263);
+}
+
+@layer base {
+	body {
+		@apply bg-background text-foreground;
+		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+		margin: 0;
+		padding: 0;
+	}
+
+	html,
+	body {
+		height: 100%;
+		overflow: hidden;
+	}
+}

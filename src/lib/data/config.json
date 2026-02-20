@@ -1,0 +1,5 @@
+{
+	"app": { "name": "JSON Sheets", "version": "1.0.0" },
+	"limits": { "tabs": 5 },
+	"features": { "formulas": true }
+}
