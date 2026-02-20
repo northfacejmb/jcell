@@ -68,7 +68,7 @@ export function inferColumnTypes(data: JsonValue): Record<string, ColumnTypeSpec
 		// string and mixed: leave untyped
 		if (col === 'id') {
 			result[col] = {
-				...(result[col] ?? { kind: 'number' }),
+				...(result[col] ?? { kind: 'string' }),
 				constraints: { unique: true, locked: true }
 			};
 		}
@@ -116,7 +116,37 @@ class WorkbookStore {
 		if (Array.isArray(tab.data)) {
 			const row = tab.data[rowIndex] as JsonObject;
 			if (row && typeof row === 'object') {
+				const oldValue = row[col];
 				row[col] = value;
+				if (String(oldValue) !== String(value) && oldValue !== undefined) {
+					this.cascadeRefUpdate(tab.name, col, oldValue, value);
+				}
+			}
+		}
+	}
+
+	private cascadeRefUpdate(
+		tabName: string,
+		col: string,
+		oldValue: JsonValue,
+		newValue: JsonValue
+	): void {
+		const oldStr = String(oldValue);
+		for (const tab of this.tabs) {
+			for (const [refCol, spec] of Object.entries(tab.columnTypes)) {
+				if (
+					spec.kind === 'ref' &&
+					spec.refTarget?.tabName === tabName &&
+					spec.refTarget?.col === col
+				) {
+					if (!Array.isArray(tab.data)) continue;
+					for (const row of tab.data) {
+						if (row && typeof row === 'object' && !Array.isArray(row)) {
+							const r = row as JsonObject;
+							if (String(r[refCol]) === oldStr) r[refCol] = newValue;
+						}
+					}
+				}
 			}
 		}
 	}
@@ -295,7 +325,7 @@ workbook.tabs = [
 		data: cloneDeep(departmentsData) as JsonValue,
 		formulas: {},
 		columnFormulas: {},
-		columnTypes: { id: { kind: 'number', constraints: { unique: true, locked: true } } }
+		columnTypes: { id: { kind: 'string', constraints: { unique: true, locked: true } } }
 	},
 	{
 		id: makeId(),
