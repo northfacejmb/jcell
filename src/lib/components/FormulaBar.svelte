@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { SvelteSet } from 'svelte/reactivity';
 	import { workbook, type JsonObject } from '$lib/stores/workbook.svelte';
 
 	const cell = $derived(workbook.selectedCell);
@@ -14,10 +13,7 @@
 	const cellAddress = $derived(() => {
 		if (!cell) return '';
 		if (isColFormula) return cell.col;
-		const cols = getColumns();
-		const colIndex = cols.indexOf(cell.col);
-		const colLetter = colIndex >= 0 ? String.fromCharCode(65 + colIndex) : cell.col;
-		return `${colLetter}${cell.row + 1}`;
+		return `${cell.col}[${cell.row}]`;
 	});
 
 	const cellValue = $derived(() => {
@@ -61,15 +57,6 @@
 			inputEl?.setSelectionRange(pos, pos);
 		}, 0);
 	});
-
-	function getColumns(): string[] {
-		if (!tab || !Array.isArray(tab.data)) return [];
-		const cols = new SvelteSet<string>();
-		for (const row of tab.data as JsonObject[]) {
-			if (row && typeof row === 'object') Object.keys(row).forEach((k) => cols.add(k));
-		}
-		return Array.from(cols);
-	}
 
 	function startEdit() {
 		editVal = cellValue();

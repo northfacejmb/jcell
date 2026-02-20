@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { workbook } from '$lib/stores/workbook.svelte';
+	import { normalizeJsonToTabs } from '$lib/utils/json-normalizer';
 	import { materializeTab } from '$lib/utils/formula-engine';
 	import { Button } from '$lib/components/ui/button';
 	import { Separator } from '$lib/components/ui/separator';
@@ -17,7 +18,8 @@
 			try {
 				const data = JSON.parse(ev.target?.result as string);
 				const name = file.name.replace(/\.json$/, '');
-				workbook.addTab(name, data);
+				const tabs = normalizeJsonToTabs(name, data);
+				workbook.loadWorkbook(tabs);
 			} catch {
 				importError = 'Invalid JSON file';
 			}

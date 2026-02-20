@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { workbook, type ColumnTypeSpec } from '$lib/stores/workbook.svelte';
+	import { workbook, type ColumnTypeSpec, type JsonObject } from '$lib/stores/workbook.svelte';
 
 	interface Props {
 		value: string;
@@ -44,9 +44,31 @@
 	function validate(v: string): boolean {
 		if (!typeSpec || v.startsWith('=')) return true;
 		const kind = typeSpec.kind;
-		if (kind === 'number') return v === '' || !isNaN(Number(v));
+		if (kind === 'number') {
+			if (v !== '' && isNaN(Number(v))) return false;
+			if (v !== '' && typeSpec.constraints?.range) {
+				const n = Number(v);
+				const { min, max } = typeSpec.constraints.range;
+				if (min !== undefined && n < min) return false;
+				if (max !== undefined && n > max) return false;
+			}
+			return true;
+		}
 		if (kind === 'boolean') return ['true', 'false', '1', '0', ''].includes(v.toLowerCase());
 		if (kind === 'null') return v === '';
+		if (kind === 'ref' && typeSpec.refTarget) {
+			if (v === '') return true;
+			const { tabName, col } = typeSpec.refTarget;
+			const refTab = workbook.tabs.find((t) => t.name === tabName);
+			if (!refTab || !Array.isArray(refTab.data)) return false;
+			return refTab.data.some(
+				(row) =>
+					row &&
+					typeof row === 'object' &&
+					!Array.isArray(row) &&
+					String((row as JsonObject)[col]) === v
+			);
+		}
 		return true;
 	}
 

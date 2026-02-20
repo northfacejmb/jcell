@@ -10,15 +10,24 @@ export interface JsonObject {
 }
 export type JsonArray = JsonValue[];
 
-export type ColumnTypeKind = 'string' | 'number' | 'boolean' | 'null' | 'array';
+export type ColumnTypeKind = 'string' | 'number' | 'boolean' | 'null' | 'array' | 'ref' | 'formula';
 
 export type ArrayValidation =
 	| { type: 'enum'; values: string[] }
 	| { type: 'ref'; tabName: string; col: string };
 
+export interface ColumnConstraints {
+	unique?: boolean;
+	locked?: boolean;
+	allowedValues?: string[];
+	range?: { min?: number; max?: number };
+}
+
 export interface ColumnTypeSpec {
 	kind: ColumnTypeKind;
-	validation?: ArrayValidation;
+	validation?: ArrayValidation; // array kind only
+	refTarget?: { tabName: string; col: string }; // ref kind only
+	constraints?: ColumnConstraints;
 }
 
 export interface Tab {
@@ -28,6 +37,43 @@ export interface Tab {
 	formulas: Record<string, string>;
 	columnFormulas: Record<string, string>;
 	columnTypes: Record<string, ColumnTypeSpec>;
+}
+
+export function inferColumnTypes(data: JsonValue): Record<string, ColumnTypeSpec> {
+	if (!Array.isArray(data) || data.length === 0) return {};
+	const cols = new Set<string>();
+	for (const row of data) {
+		if (row && typeof row === 'object' && !Array.isArray(row)) {
+			Object.keys(row as JsonObject).forEach((k) => cols.add(k));
+		}
+	}
+	const result: Record<string, ColumnTypeSpec> = {};
+	for (const col of cols) {
+		const values = (data as JsonObject[])
+			.filter((row) => row && typeof row === 'object' && !Array.isArray(row))
+			.map((row) => row[col]);
+		const nonEmpty = values.filter((v) => v !== null && v !== undefined && v !== '');
+		if (nonEmpty.length === 0) continue;
+		if (nonEmpty.every((v) => typeof v === 'boolean')) {
+			result[col] = { kind: 'boolean' };
+		} else if (nonEmpty.every((v) => Array.isArray(v))) {
+			result[col] = { kind: 'array' };
+		} else if (
+			nonEmpty.every(
+				(v) => typeof v === 'number' || (typeof v === 'string' && v !== '' && !isNaN(Number(v)))
+			)
+		) {
+			result[col] = { kind: 'number' };
+		}
+		// string and mixed: leave untyped
+		if (col === 'id') {
+			result[col] = {
+				...(result[col] ?? { kind: 'number' }),
+				constraints: { unique: true, locked: true }
+			};
+		}
+	}
+	return result;
 }
 
 const MAX_HISTORY = 10;
@@ -102,6 +148,10 @@ class WorkbookStore {
 		const tab = this.tabs.find((t) => t.id === tabId);
 		if (!tab) return;
 		if (spec === null) {
+			// Clearing a formula type also clears the column formula
+			if (tab.columnTypes[col]?.kind === 'formula') {
+				delete tab.columnFormulas[col];
+			}
 			delete tab.columnTypes[col];
 		} else {
 			tab.columnTypes[col] = spec;
@@ -180,11 +230,20 @@ class WorkbookStore {
 		}
 	}
 
-	addTab(name: string, data: JsonValue): void {
+	loadWorkbook(tabs: Tab[]): void {
+		this.history = [];
+		this.future = [];
+		this.selectedCell = null;
+		this.highlightedRow = null;
+		this.tabs = tabs;
+		this.activeTabId = tabs[0]?.id ?? '';
+	}
+
+	addTab(name: string, data: JsonValue, columnTypes?: Record<string, ColumnTypeSpec>): void {
 		const id = makeId();
 		this.tabs = [
 			...this.tabs,
-			{ id, name, data, formulas: {}, columnFormulas: {}, columnTypes: {} }
+			{ id, name, data, formulas: {}, columnFormulas: {}, columnTypes: columnTypes ?? {} }
 		];
 		this.activeTabId = id;
 	}
@@ -228,7 +287,7 @@ workbook.tabs = [
 		data: cloneDeep(employeesData) as JsonValue,
 		formulas: {},
 		columnFormulas: {},
-		columnTypes: {}
+		columnTypes: { id: { kind: 'number', constraints: { unique: true, locked: true } } }
 	},
 	{
 		id: makeId(),
@@ -236,7 +295,7 @@ workbook.tabs = [
 		data: cloneDeep(departmentsData) as JsonValue,
 		formulas: {},
 		columnFormulas: {},
-		columnTypes: {}
+		columnTypes: { id: { kind: 'number', constraints: { unique: true, locked: true } } }
 	},
 	{
 		id: makeId(),

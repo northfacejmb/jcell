@@ -11,8 +11,13 @@
 
 	let { value, validation, tabId, oncommit, oncancel }: Props = $props();
 
-	let selected = $state<Set<string>>(new Set(value));
+	let selected = $state(new Set<string>(value));
 	let freeText = $state(value.join(', '));
+	let inputEl = $state<HTMLInputElement | undefined>();
+
+	$effect(() => {
+		inputEl?.focus();
+	});
 
 	const allowedValues = $derived.by<string[]>(() => {
 		if (!validation) return [];
@@ -58,6 +63,7 @@
 </script>
 
 <div
+	role="group"
 	class="flex flex-wrap items-center gap-1 bg-white px-1 py-0.5 outline outline-2 outline-offset-0 outline-blue-400"
 	onkeydown={handleKeydown}
 >
@@ -80,12 +86,12 @@
 		>✕</button>
 	{:else}
 		<input
+			bind:this={inputEl}
 			class="flex-1 min-w-0 bg-transparent text-sm outline-none text-gray-900"
 			bind:value={freeText}
 			onkeydown={handleKeydown}
 			onblur={commit}
 			placeholder="value1, value2, …"
-			autofocus
 		/>
 	{/if}
 </div>
