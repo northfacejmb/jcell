@@ -43,19 +43,16 @@
 	// Enter/exit capture mode based on whether we're editing a formula
 	$effect(() => {
 		const newMode = editing && editVal.startsWith('=');
-		console.log('🤖 formulaCaptureMode:', newMode, 'editing:', editing, 'editVal:', editVal);
 		workbook.formulaCaptureMode = newMode;
 	});
 
 	// When GridView inserts a col ref, splice it into the input at the cursor
 	$effect(() => {
 		const col = workbook.capturedColRef;
-		console.log('🤖 capturedColRef effect fired, col:', col, 'inputEl:', !!inputEl);
 		if (!col || !inputEl) return;
 		const insertion = `{${col}}`;
 		const start = inputEl.selectionStart ?? editVal.length;
 		const end = inputEl.selectionEnd ?? editVal.length;
-		console.log('🤖 inserting', insertion, 'at', start, '-', end);
 		editVal = editVal.slice(0, start) + insertion + editVal.slice(end);
 		workbook.capturedColRef = null;
 		const pos = start + insertion.length;

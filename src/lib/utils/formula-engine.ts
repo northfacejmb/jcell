@@ -12,14 +12,37 @@ export interface EvalContext {
  * Evaluate a column formula for a single row.
  * Syntax: ={colName} * 2  — {colName} is replaced with the row's value for that column.
  */
-export function evalColumnFormula(formula: string, rowData: JsonObject): JsonPrimitive | '#ERR' {
+export function evalColumnFormula(
+	formula: string,
+	rowData: JsonObject,
+	columnFormulas: Record<string, string> = {},
+	_depth = 0
+): JsonPrimitive | '#ERR' | '#CYCLE' {
+	if (_depth > 10) return '#CYCLE';
 	try {
 		const raw = formula.startsWith('=') ? formula.slice(1) : formula;
-		// Replace {colName} with the row's value, quoting strings
 		const expr = raw.replace(/\{(\w+)\}/g, (_, col: string) => {
+			// If the referenced column is itself computed, evaluate it first
+			if (columnFormulas[col]) {
+				const computed = evalColumnFormula(
+					columnFormulas[col],
+					rowData,
+					columnFormulas,
+					_depth + 1
+				);
+				if (computed === '#ERR' || computed === '#CYCLE') return '0';
+				if (typeof computed === 'string') {
+					const num = Number(computed);
+					return !isNaN(num) ? String(num) : JSON.stringify(computed);
+				}
+				return String(computed ?? 0);
+			}
 			const val = rowData[col];
-			if (val === null || val === undefined) return '0';
-			if (typeof val === 'string') return JSON.stringify(val);
+			if (val === null || val === undefined || val === '') return '0';
+			if (typeof val === 'string') {
+				const num = Number(val);
+				return !isNaN(num) ? String(num) : JSON.stringify(val);
+			}
 			return String(val);
 		});
 		const result = evaluate(expr);

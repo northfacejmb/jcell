@@ -1,34 +1,33 @@
 <script lang="ts">
-	import { workbook } from '$lib/stores/workbook.svelte';
+	import { workbook, type ColumnTypeSpec } from '$lib/stores/workbook.svelte';
 
 	interface Props {
 		value: string;
 		isFormula?: boolean;
+		typeSpec?: ColumnTypeSpec;
 		oncommit: (value: string) => void;
 		oncancel: () => void;
 	}
 
-	let { value: initialValue, isFormula = false, oncommit, oncancel }: Props = $props();
+	let { value: initialValue, isFormula = false, typeSpec, oncommit, oncancel }: Props = $props();
 
 	let value = $state(initialValue);
 	let isFormulaMode = $derived(isFormula || value.startsWith('='));
 	let el = $state<HTMLInputElement | undefined>();
+	let userModified = $state(false);
+	let validationError = $state(false);
 
 	$effect(() => {
 		el?.focus();
 	});
 
-	// Drive capture mode from this editor's formula state
 	$effect(() => {
-		console.log('🤖 CellEditor captureMode:', isFormulaMode, 'value:', value);
-		workbook.formulaCaptureMode = isFormulaMode;
+		workbook.formulaCaptureMode = userModified && isFormulaMode;
 		return () => { workbook.formulaCaptureMode = false; };
 	});
 
-	// Insert captured col ref at cursor
 	$effect(() => {
 		const col = workbook.capturedColRef;
-		console.log('🤖 CellEditor capturedColRef effect, col:', col, 'el:', !!el);
 		if (!col || !el) return;
 		const insertion = `{${col}}`;
 		const start = el.selectionStart ?? value.length;
@@ -42,10 +41,28 @@
 		}, 0);
 	});
 
+	function validate(v: string): boolean {
+		if (!typeSpec || v.startsWith('=')) return true;
+		const kind = typeSpec.kind;
+		if (kind === 'number') return v === '' || !isNaN(Number(v));
+		if (kind === 'boolean') return ['true', 'false', '1', '0', ''].includes(v.toLowerCase());
+		if (kind === 'null') return v === '';
+		return true;
+	}
+
+	function tryCommit() {
+		if (validate(value)) {
+			validationError = false;
+			oncommit(value);
+		} else {
+			validationError = true;
+		}
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Enter') {
 			e.preventDefault();
-			oncommit(value);
+			tryCommit();
 		} else if (e.key === 'Escape') {
 			e.preventDefault();
 			oncancel();
@@ -53,6 +70,8 @@
 	}
 
 	function handleInput(e: Event) {
+		userModified = true;
+		validationError = false;
 		value = (e.target as HTMLInputElement).value;
 	}
 </script>
@@ -62,8 +81,10 @@
 	{value}
 	oninput={handleInput}
 	onkeydown={handleKeydown}
-	onblur={() => oncommit(value)}
-	class="w-full bg-white px-1 py-0.5 text-sm outline outline-2 outline-offset-0 {isFormulaMode
-		? 'text-blue-700 outline-blue-500'
-		: 'text-gray-900 outline-blue-400'}"
+	onblur={tryCommit}
+	class="w-full bg-white px-1 py-0.5 text-sm outline outline-2 outline-offset-0 {validationError
+		? 'text-red-700 outline-red-500'
+		: isFormulaMode
+			? 'text-blue-700 outline-blue-500'
+			: 'text-gray-900 outline-blue-400'}"
 />

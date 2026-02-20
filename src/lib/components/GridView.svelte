@@ -4,12 +4,15 @@
 		workbook,
 		type JsonObject,
 		type JsonValue,
-		type JsonPrimitive
+		type JsonPrimitive,
+		type ColumnTypeSpec
 	} from '$lib/stores/workbook.svelte';
 	import { evalFormula, evalColumnFormula } from '$lib/utils/formula-engine';
 	import { detectFk, type FkRef } from '$lib/utils/fk-detector';
 	import CellEditor from './CellEditor.svelte';
 	import FkPopover from './FkPopover.svelte';
+	import TypePicker from './TypePicker.svelte';
+	import ArrayEditor from './ArrayEditor.svelte';
 
 	interface Props {
 		tabId: string;
@@ -19,6 +22,7 @@
 
 	let editingCell = $state<{ row: number; col: string } | null>(null);
 	let openFkCell = $state<{ row: number; col: string; anchor: DOMRect; fkRef: FkRef } | null>(null);
+	let openTypePicker = $state<{ col: string; anchor: DOMRect } | null>(null);
 
 	const tab = $derived(workbook.tabs.find((t) => t.id === tabId));
 
@@ -51,26 +55,29 @@
 		return `${row}:${col}`;
 	}
 
-	function getCellValue(row: number, col: string): string {
+	function getTypeSpec(col: string): ColumnTypeSpec | undefined {
+		return tab?.columnTypes[col];
+	}
+
+	function getCellValue(row: number, col: string): JsonValue {
 		if (!tab) return '';
-		// Column formula takes precedence
 		if (tab.columnFormulas[col]) {
 			const rowData = rows[row];
 			if (!rowData) return '';
-			return String(evalColumnFormula(tab.columnFormulas[col], rowData));
+			return evalColumnFormula(tab.columnFormulas[col], rowData, tab.columnFormulas);
 		}
 		const key = getCellKey(row, col);
 		if (tab.formulas[key]) {
-			const result = evalFormula(tab.formulas[key], {
-				tabs: workbook.tabs,
-				activeTab: tab
-			});
-			return String(result);
+			return evalFormula(tab.formulas[key], { tabs: workbook.tabs, activeTab: tab });
 		}
 		const rowData = rows[row];
 		if (!rowData) return '';
-		const val = rowData[col];
-		if (Array.isArray(val)) return `[${val.join(', ')}]`;
+		return rowData[col];
+	}
+
+	function getCellDisplayString(row: number, col: string): string {
+		const val = getCellValue(row, col);
+		if (Array.isArray(val)) return val.map(String).join(', ');
 		if (val === null || val === undefined) return '';
 		return String(val);
 	}
@@ -93,6 +100,7 @@
 		if (!rowData) return '';
 		const val = rowData[col];
 		if (val === null || val === undefined) return '';
+		if (Array.isArray(val)) return val.join(', ');
 		return String(val);
 	}
 
@@ -105,23 +113,27 @@
 	}
 
 	function handleCellMousedown(e: MouseEvent, col: string) {
-		console.log('🤖 cell mousedown', col, 'captureMode:', workbook.formulaCaptureMode);
 		if (workbook.formulaCaptureMode) {
-			e.preventDefault(); // keep input focused
+			e.preventDefault();
 			workbook.capturedColRef = col;
-			console.log('🤖 set capturedColRef:', col);
 		}
 	}
 
 	function handleCellClick(e: MouseEvent, rowIdx: number, col: string) {
 		if (workbook.formulaCaptureMode) return;
 		if (editingCell?.row === rowIdx && editingCell?.col === col) return;
+		const typeSpec = getTypeSpec(col);
+		// Boolean: click toggles directly
+		if (typeSpec?.kind === 'boolean' && !isFormulaCell(rowIdx, col)) {
+			const val = rows[rowIdx]?.[col];
+			workbook.setCell(tabId, rowIdx, col, !val);
+			return;
+		}
 		const fkRef = getFkRef(rowIdx, col);
 		if (fkRef) {
 			const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
 			openFkCell = { row: rowIdx, col, anchor, fkRef };
 		} else if (isColumnFormula(col)) {
-			// Select cell so FormulaBar shows the column formula — no inline edit
 			openFkCell = null;
 			workbook.selectedCell = { tabId, row: rowIdx, col };
 		} else {
@@ -149,14 +161,40 @@
 			} else {
 				workbook.setFormula(tabId, key, value);
 			}
-		} else {
-			if (tab.formulas[key]) {
-				workbook.setFormula(tabId, key, '');
-			}
-			const num = Number(value);
-			const parsed: JsonValue = value === '' ? '' : !isNaN(num) && value !== '' ? num : value;
-			workbook.setCell(tabId, row, col, parsed);
+			editingCell = null;
+			return;
 		}
+		// Type validation
+		const typeSpec = getTypeSpec(col);
+		if (typeSpec) {
+			const kind = typeSpec.kind;
+			if (kind === 'number') {
+				if (value !== '' && isNaN(Number(value))) return; // block
+			} else if (kind === 'boolean') {
+				if (!['true', 'false', '1', '0', ''].includes(value.toLowerCase())) return; // block
+			} else if (kind === 'null') {
+				if (value !== '') return; // block
+			}
+			// array with no validation: parse comma-separated
+			if (kind === 'array') {
+				if (tab.formulas[key]) workbook.setFormula(tabId, key, '');
+				const arr = value.split(',').map((s) => s.trim()).filter(Boolean);
+				workbook.setCell(tabId, row, col, arr);
+				editingCell = null;
+				return;
+			}
+		}
+		if (tab.formulas[key]) {
+			workbook.setFormula(tabId, key, '');
+		}
+		const num = Number(value);
+		const parsed: JsonValue = value === '' ? '' : !isNaN(num) && value !== '' ? num : value;
+		workbook.setCell(tabId, row, col, parsed);
+		editingCell = null;
+	}
+
+	function commitArrayEdit(row: number, col: string, value: string[]) {
+		workbook.setCell(tabId, row, col, value);
 		editingCell = null;
 	}
 
@@ -198,6 +236,29 @@
 		addingColumn = false;
 		newColName = '';
 	}
+
+	function openTypePickerForCol(e: MouseEvent, col: string) {
+		e.stopPropagation();
+		const th = (e.currentTarget as HTMLElement).closest('th');
+		const anchor = th ? th.getBoundingClientRect() : (e.currentTarget as HTMLElement).getBoundingClientRect();
+		openTypePicker = { col, anchor };
+	}
+
+	const kindBadgeStyle: Record<string, string> = {
+		string: 'bg-gray-200 text-gray-600',
+		number: 'bg-blue-100 text-blue-700',
+		boolean: 'bg-green-100 text-green-700',
+		null: 'bg-gray-100 text-gray-400',
+		array: 'bg-purple-100 text-purple-700'
+	};
+
+	const kindBadgeLabel: Record<string, string> = {
+		string: 'abc',
+		number: '#',
+		boolean: 't/f',
+		null: '∅',
+		array: '[·]'
+	};
 </script>
 
 <div class="h-full overflow-auto">
@@ -210,6 +271,7 @@
 				>
 				{#each columns as col (col)}
 					{@const isColFormula = isColumnFormula(col)}
+					{@const typeSpec = getTypeSpec(col)}
 					<th
 						class="min-w-24 border border-gray-300 bg-gray-100 px-2 py-1 text-left font-medium {workbook.formulaCaptureMode
 							? 'cursor-crosshair text-blue-600 hover:bg-blue-100'
@@ -236,9 +298,24 @@
 								onblur={commitRenameCol}
 							/>
 						{:else}
-							{col}{#if isColFormula && !workbook.formulaCaptureMode}<span
-									class="ml-1 text-xs font-normal text-teal-400">fx</span
-								>{/if}
+							<span class="inline-flex items-center gap-1">
+								{col}{#if isColFormula && !workbook.formulaCaptureMode}<span
+										class="text-xs font-normal text-teal-400">fx</span
+									>{/if}
+								{#if typeSpec}
+									<button
+										class="rounded px-1 py-0 font-mono text-xs leading-tight {kindBadgeStyle[typeSpec.kind] ?? 'bg-gray-100 text-gray-500'} hover:opacity-80"
+										title="Column type: {typeSpec.kind}"
+										onclick={(e) => openTypePickerForCol(e, col)}
+									>{kindBadgeLabel[typeSpec.kind] ?? typeSpec.kind}</button>
+								{:else}
+									<button
+										class="rounded px-1 py-0 text-xs text-gray-300 hover:text-gray-500"
+										title="Set column type"
+										onclick={(e) => openTypePickerForCol(e, col)}
+									>+</button>
+								{/if}
+							</span>
 						{/if}
 					</th>
 				{/each}
@@ -281,6 +358,8 @@
 						{@const isEditing = editingCell?.row === rowIdx && editingCell?.col === col}
 						{@const isFormula = isFormulaCell(rowIdx, col)}
 						{@const fkRef = !isFormula ? getFkRef(rowIdx, col) : null}
+						{@const typeSpec = getTypeSpec(col)}
+						{@const rawVal = rows[rowIdx]?.[col]}
 						<td
 							class="relative border border-gray-200 p-0"
 							onmousedown={(e) => handleCellMousedown(e, col)}
@@ -288,21 +367,49 @@
 							ondblclick={() => handleCellDblClick(rowIdx, col)}
 						>
 							{#if isEditing}
-								<CellEditor
-									value={getEditValue(rowIdx, col)}
-									{isFormula}
-									oncommit={(v) => commitEdit(rowIdx, col, v)}
-									oncancel={cancelEdit}
-								/>
+								{#if typeSpec?.kind === 'array' && typeSpec.validation}
+									<ArrayEditor
+										value={Array.isArray(rawVal) ? rawVal.map(String) : []}
+										validation={typeSpec.validation}
+										{tabId}
+										oncommit={(v) => commitArrayEdit(rowIdx, col, v)}
+										oncancel={cancelEdit}
+									/>
+								{:else}
+									<CellEditor
+										value={getEditValue(rowIdx, col)}
+										{isFormula}
+										{typeSpec}
+										oncommit={(v) => commitEdit(rowIdx, col, v)}
+										oncancel={cancelEdit}
+									/>
+								{/if}
+							{:else if typeSpec?.kind === 'boolean'}
+								<span class="block cursor-pointer px-2 py-1">
+									<input
+										type="checkbox"
+										checked={!!rawVal}
+										class="pointer-events-none"
+										readonly
+									/>
+								</span>
+							{:else if typeSpec?.kind === 'array' && Array.isArray(rawVal)}
+								<span class="flex flex-wrap gap-0.5 px-2 py-1 cursor-pointer">
+									{#each rawVal as chip (chip)}
+										<span class="rounded-full bg-purple-100 px-2 py-0 text-xs text-purple-700">{String(chip)}</span>
+									{/each}
+								</span>
 							{:else}
 								<span
 									class="block cursor-pointer px-2 py-1 {isFormula
 										? 'text-blue-600'
 										: fkRef
 											? 'text-teal-700 underline decoration-teal-400 underline-offset-2'
-											: 'text-gray-800'}"
+											: typeSpec?.kind === 'number'
+												? 'text-right text-gray-800'
+												: 'text-gray-800'}"
 								>
-									{getCellValue(rowIdx, col)}{#if fkRef}<span class="ml-0.5 text-xs text-teal-400"
+									{getCellDisplayString(rowIdx, col)}{#if fkRef}<span class="ml-0.5 text-xs text-teal-400"
 											>↗</span
 										>{/if}
 								</span>
@@ -334,5 +441,15 @@
 		sourceRowIdx={openFkCell.row}
 		sourceCol={openFkCell.col}
 		onclose={() => (openFkCell = null)}
+	/>
+{/if}
+
+{#if openTypePicker}
+	<TypePicker
+		col={openTypePicker.col}
+		{tabId}
+		anchor={openTypePicker.anchor}
+		currentSpec={tab?.columnTypes[openTypePicker.col]}
+		onclose={() => (openTypePicker = null)}
 	/>
 {/if}

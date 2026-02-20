@@ -10,12 +10,24 @@ export interface JsonObject {
 }
 export type JsonArray = JsonValue[];
 
+export type ColumnTypeKind = 'string' | 'number' | 'boolean' | 'null' | 'array';
+
+export type ArrayValidation =
+	| { type: 'enum'; values: string[] }
+	| { type: 'ref'; tabName: string; col: string };
+
+export interface ColumnTypeSpec {
+	kind: ColumnTypeKind;
+	validation?: ArrayValidation;
+}
+
 export interface Tab {
 	id: string;
 	name: string;
 	data: JsonValue;
 	formulas: Record<string, string>;
 	columnFormulas: Record<string, string>;
+	columnTypes: Record<string, ColumnTypeSpec>;
 }
 
 const MAX_HISTORY = 10;
@@ -85,6 +97,17 @@ class WorkbookStore {
 		current[path[path.length - 1]] = value;
 	}
 
+	setColumnType(tabId: string, col: string, spec: ColumnTypeSpec | null): void {
+		this.snapshot();
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (!tab) return;
+		if (spec === null) {
+			delete tab.columnTypes[col];
+		} else {
+			tab.columnTypes[col] = spec;
+		}
+	}
+
 	setColumnFormula(tabId: string, col: string, formula: string): void {
 		this.snapshot();
 		const tab = this.tabs.find((t) => t.id === tabId);
@@ -115,6 +138,11 @@ class WorkbookStore {
 		if (tab.columnFormulas[oldName]) {
 			tab.columnFormulas[newName] = tab.columnFormulas[oldName];
 			delete tab.columnFormulas[oldName];
+		}
+		// Move column type to new key
+		if (tab.columnTypes[oldName]) {
+			tab.columnTypes[newName] = tab.columnTypes[oldName];
+			delete tab.columnTypes[oldName];
 		}
 		// Rewrite {oldName} → {newName} in all column formulas
 		const oldRef = new RegExp(`\\{${oldName}\\}`, 'g');
@@ -154,7 +182,10 @@ class WorkbookStore {
 
 	addTab(name: string, data: JsonValue): void {
 		const id = makeId();
-		this.tabs = [...this.tabs, { id, name, data, formulas: {}, columnFormulas: {} }];
+		this.tabs = [
+			...this.tabs,
+			{ id, name, data, formulas: {}, columnFormulas: {}, columnTypes: {} }
+		];
 		this.activeTabId = id;
 	}
 
@@ -196,21 +227,24 @@ workbook.tabs = [
 		name: 'employees',
 		data: cloneDeep(employeesData) as JsonValue,
 		formulas: {},
-		columnFormulas: {}
+		columnFormulas: {},
+		columnTypes: {}
 	},
 	{
 		id: makeId(),
 		name: 'departments',
 		data: cloneDeep(departmentsData) as JsonValue,
 		formulas: {},
-		columnFormulas: {}
+		columnFormulas: {},
+		columnTypes: {}
 	},
 	{
 		id: makeId(),
 		name: 'config',
 		data: cloneDeep(configData) as JsonValue,
 		formulas: {},
-		columnFormulas: {}
+		columnFormulas: {},
+		columnTypes: {}
 	}
 ];
 workbook.activeTabId = workbook.tabs[0].id;
