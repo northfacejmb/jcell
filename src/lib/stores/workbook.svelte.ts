@@ -29,6 +29,7 @@ class WorkbookStore {
 	private history = $state<Tab[][]>([]);
 	private future = $state<Tab[][]>([]);
 	selectedCell = $state<{ tabId: string; row: number; col: string } | null>(null);
+	highlightedRow = $state<{ tabId: string; rowIdx: number } | null>(null);
 
 	get activeTab(): Tab | undefined {
 		return this.tabs.find((t) => t.id === this.activeTabId);
