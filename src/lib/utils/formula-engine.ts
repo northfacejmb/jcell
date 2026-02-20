@@ -61,8 +61,16 @@ export function evalColumnFormula(
 export function materializeTab(tab: Tab, allTabs: Tab[]): JsonObject[] {
 	if (!Array.isArray(tab.data)) return [];
 	const rows = tab.data as JsonObject[];
+	const phantomCols = new Set(
+		Object.entries(tab.columnTypes)
+			.filter(([, spec]) => spec.constraints?.phantom)
+			.map(([col]) => col)
+	);
 	return rows.map((row) => {
-		const out: JsonObject = { ...row };
+		const out: JsonObject = {};
+		for (const [k, v] of Object.entries(row)) {
+			if (!phantomCols.has(k)) out[k] = v;
+		}
 		// Apply column formulas
 		for (const [col, formula] of Object.entries(tab.columnFormulas)) {
 			out[col] = evalColumnFormula(formula, row);

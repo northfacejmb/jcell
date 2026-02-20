@@ -230,8 +230,17 @@
 		if (workbook.formulaCaptureMode) return;
 		if (editingCell?.row === rowIdx && editingCell?.col === col) return;
 		const typeSpec = getTypeSpec(col);
-		// Locked: read-only, do nothing
-		if (typeSpec?.constraints?.locked) return;
+		// Locked: if it's a ref column, still allow FK navigation; otherwise block
+		if (typeSpec?.constraints?.locked) {
+			if (typeSpec.kind === 'ref' && typeSpec.refTarget) {
+				const fkRef = getFkRef(rowIdx, col);
+				if (fkRef) {
+					const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
+					openFkCell = { row: rowIdx, col, anchor, fkRef };
+				}
+			}
+			return;
+		}
 		// Boolean: click toggles directly
 		if (typeSpec?.kind === 'boolean' && !isFormulaCell(rowIdx, col)) {
 			const val = rows[rowIdx]?.[col];
@@ -454,7 +463,9 @@
 										title="Column type: {typeSpec.kind}"
 										onclick={(e) => openTypePickerForCol(e, col)}
 									>{kindBadgeLabel[typeSpec.kind] ?? typeSpec.kind}</button>
-									{#if typeSpec.constraints?.locked}
+									{#if typeSpec.constraints?.phantom}
+										<span class="text-xs text-teal-400" title="Derived from parent (not exported)">↑</span>
+									{:else if typeSpec.constraints?.locked}
 										<span class="text-xs text-gray-400" title="Locked">🔒</span>
 									{/if}
 								{:else}
@@ -539,7 +550,7 @@
 								{/each}
 							</span>
 						{:else}
-							{@const isLocked = typeSpec?.constraints?.locked}
+							{@const isLocked = typeSpec?.constraints?.locked && !fkRef}
 							<span
 								class="block px-2 py-1 {isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} {isInvalid
 									? 'text-red-600'

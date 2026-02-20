@@ -19,6 +19,7 @@ export type ArrayValidation =
 export interface ColumnConstraints {
 	unique?: boolean;
 	locked?: boolean;
+	phantom?: boolean; // derived FK column — not exported in JSON
 	allowedValues?: string[];
 	range?: { min?: number; max?: number };
 }

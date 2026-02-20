@@ -70,7 +70,13 @@ function extractArrayTabs(tabName: string, rows: JsonObject[]): Tab[] {
 
 	const tabs: Tab[] = [makeTab(tabName, mainRows)];
 	for (const [subName, subRows] of Object.entries(subTabData)) {
-		tabs.push(makeTab(subName, subRows));
+		const subTab = makeTab(`${tabName}.${subName}`, subRows);
+		subTab.columnTypes[parentKey] = {
+			kind: 'ref',
+			refTarget: { tabName, col: parentKey },
+			constraints: { locked: true, phantom: true }
+		};
+		tabs.push(subTab);
 	}
 	return tabs;
 }
