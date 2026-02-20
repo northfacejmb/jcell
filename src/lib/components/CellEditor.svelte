@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { workbook } from '$lib/stores/workbook.svelte';
+
 	interface Props {
 		value: string;
 		isFormula?: boolean;
@@ -10,6 +12,35 @@
 
 	let value = $state(initialValue);
 	let isFormulaMode = $derived(isFormula || value.startsWith('='));
+	let el = $state<HTMLInputElement | undefined>();
+
+	$effect(() => {
+		el?.focus();
+	});
+
+	// Drive capture mode from this editor's formula state
+	$effect(() => {
+		console.log('🤖 CellEditor captureMode:', isFormulaMode, 'value:', value);
+		workbook.formulaCaptureMode = isFormulaMode;
+		return () => { workbook.formulaCaptureMode = false; };
+	});
+
+	// Insert captured col ref at cursor
+	$effect(() => {
+		const col = workbook.capturedColRef;
+		console.log('🤖 CellEditor capturedColRef effect, col:', col, 'el:', !!el);
+		if (!col || !el) return;
+		const insertion = `{${col}}`;
+		const start = el.selectionStart ?? value.length;
+		const end = el.selectionEnd ?? value.length;
+		value = value.slice(0, start) + insertion + value.slice(end);
+		workbook.capturedColRef = null;
+		const pos = start + insertion.length;
+		setTimeout(() => {
+			el?.focus();
+			el?.setSelectionRange(pos, pos);
+		}, 0);
+	});
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Enter') {
@@ -26,10 +57,9 @@
 	}
 </script>
 
-<!-- svelte-ignore a11y_autofocus -->
 <input
+	bind:this={el}
 	{value}
-	autofocus
 	oninput={handleInput}
 	onkeydown={handleKeydown}
 	onblur={() => oncommit(value)}

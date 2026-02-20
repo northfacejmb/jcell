@@ -1,16 +1,49 @@
 import { evaluate } from 'mathjs';
 import { resolvePath } from './json-path';
-import type { Tab, JsonPrimitive } from '$lib/stores/workbook.svelte';
+import type { Tab, JsonPrimitive, JsonObject } from '$lib/stores/workbook.svelte';
 
 export interface EvalContext {
 	tabs: Tab[];
 	activeTab: Tab;
+	rowData?: JsonObject;
+}
+
+/**
+ * Evaluate a column formula for a single row.
+ * Syntax: ={colName} * 2  — {colName} is replaced with the row's value for that column.
+ */
+export function evalColumnFormula(formula: string, rowData: JsonObject): JsonPrimitive | '#ERR' {
+	try {
+		const raw = formula.startsWith('=') ? formula.slice(1) : formula;
+		// Replace {colName} with the row's value, quoting strings
+		const expr = raw.replace(/\{(\w+)\}/g, (_, col: string) => {
+			const val = rowData[col];
+			if (val === null || val === undefined) return '0';
+			if (typeof val === 'string') return JSON.stringify(val);
+			return String(val);
+		});
+		const result = evaluate(expr);
+		if (typeof result === 'number') return result;
+		if (typeof result === 'string') return result;
+		if (typeof result === 'boolean') return result;
+		if (result && typeof result === 'object' && typeof result.toNumber === 'function') {
+			return result.toNumber();
+		}
+		return String(result);
+	} catch {
+		return '#ERR';
+	}
 }
 
 export function evalFormula(formula: string, context: EvalContext): JsonPrimitive | '#ERR' {
 	try {
 		// Strip leading "="
 		const raw = formula.startsWith('=') ? formula.slice(1) : formula;
+
+		// Delegate to per-row evaluation when {col} syntax is used
+		if (/\{[^}]+\}/.test(raw) && context.rowData) {
+			return evalColumnFormula(formula, context.rowData);
+		}
 
 		// Normalize Excel-style uppercase functions to mathjs equivalents
 		const functionMap: Record<string, string> = {

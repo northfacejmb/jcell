@@ -15,6 +15,7 @@ export interface Tab {
 	name: string;
 	data: JsonValue;
 	formulas: Record<string, string>;
+	columnFormulas: Record<string, string>;
 }
 
 const MAX_HISTORY = 10;
@@ -30,6 +31,8 @@ class WorkbookStore {
 	private future = $state<Tab[][]>([]);
 	selectedCell = $state<{ tabId: string; row: number; col: string } | null>(null);
 	highlightedRow = $state<{ tabId: string; rowIdx: number } | null>(null);
+	formulaCaptureMode = $state(false);
+	capturedColRef = $state<string | null>(null);
 
 	get activeTab(): Tab | undefined {
 		return this.tabs.find((t) => t.id === this.activeTabId);
@@ -82,9 +85,76 @@ class WorkbookStore {
 		current[path[path.length - 1]] = value;
 	}
 
+	setColumnFormula(tabId: string, col: string, formula: string): void {
+		this.snapshot();
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (!tab) return;
+		if (formula === '') {
+			delete tab.columnFormulas[col];
+		} else {
+			tab.columnFormulas[col] = formula;
+		}
+	}
+
+	renameColumn(tabId: string, oldName: string, newName: string): void {
+		if (!newName || oldName === newName) return;
+		this.snapshot();
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (!tab || !Array.isArray(tab.data)) return;
+		// Rename the key in every row
+		for (const row of tab.data) {
+			if (row && typeof row === 'object' && !Array.isArray(row)) {
+				const r = row as JsonObject;
+				if (oldName in r) {
+					r[newName] = r[oldName];
+					delete r[oldName];
+				}
+			}
+		}
+		// Move column formula to new key
+		if (tab.columnFormulas[oldName]) {
+			tab.columnFormulas[newName] = tab.columnFormulas[oldName];
+			delete tab.columnFormulas[oldName];
+		}
+		// Rewrite {oldName} → {newName} in all column formulas
+		const oldRef = new RegExp(`\\{${oldName}\\}`, 'g');
+		for (const key of Object.keys(tab.columnFormulas)) {
+			tab.columnFormulas[key] = tab.columnFormulas[key].replace(oldRef, `{${newName}}`);
+		}
+		// Same for per-cell formulas
+		for (const key of Object.keys(tab.formulas)) {
+			tab.formulas[key] = tab.formulas[key].replace(oldRef, `{${newName}}`);
+		}
+	}
+
+	addRow(tabId: string): void {
+		this.snapshot();
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (!tab || !Array.isArray(tab.data)) return;
+		const template = tab.data[0];
+		const newRow: JsonObject = {};
+		if (template && typeof template === 'object' && !Array.isArray(template)) {
+			for (const key of Object.keys(template as JsonObject)) {
+				newRow[key] = '';
+			}
+		}
+		(tab.data as JsonObject[]).push(newRow);
+	}
+
+	addColumn(tabId: string, name: string): void {
+		this.snapshot();
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (!tab || !Array.isArray(tab.data)) return;
+		for (const row of tab.data) {
+			if (row && typeof row === 'object' && !Array.isArray(row)) {
+				(row as JsonObject)[name] = '';
+			}
+		}
+	}
+
 	addTab(name: string, data: JsonValue): void {
 		const id = makeId();
-		this.tabs = [...this.tabs, { id, name, data, formulas: {} }];
+		this.tabs = [...this.tabs, { id, name, data, formulas: {}, columnFormulas: {} }];
 		this.activeTabId = id;
 	}
 
@@ -121,14 +191,27 @@ const workbook = new WorkbookStore();
 
 // Seed with default tabs
 workbook.tabs = [
-	{ id: makeId(), name: 'employees', data: cloneDeep(employeesData) as JsonValue, formulas: {} },
+	{
+		id: makeId(),
+		name: 'employees',
+		data: cloneDeep(employeesData) as JsonValue,
+		formulas: {},
+		columnFormulas: {}
+	},
 	{
 		id: makeId(),
 		name: 'departments',
 		data: cloneDeep(departmentsData) as JsonValue,
-		formulas: {}
+		formulas: {},
+		columnFormulas: {}
 	},
-	{ id: makeId(), name: 'config', data: cloneDeep(configData) as JsonValue, formulas: {} }
+	{
+		id: makeId(),
+		name: 'config',
+		data: cloneDeep(configData) as JsonValue,
+		formulas: {},
+		columnFormulas: {}
+	}
 ];
 workbook.activeTabId = workbook.tabs[0].id;
 

@@ -6,7 +6,7 @@
 		type JsonValue,
 		type JsonPrimitive
 	} from '$lib/stores/workbook.svelte';
-	import { evalFormula } from '$lib/utils/formula-engine';
+	import { evalFormula, evalColumnFormula } from '$lib/utils/formula-engine';
 	import { detectFk, type FkRef } from '$lib/utils/fk-detector';
 	import CellEditor from './CellEditor.svelte';
 	import FkPopover from './FkPopover.svelte';
@@ -53,6 +53,12 @@
 
 	function getCellValue(row: number, col: string): string {
 		if (!tab) return '';
+		// Column formula takes precedence
+		if (tab.columnFormulas[col]) {
+			const rowData = rows[row];
+			if (!rowData) return '';
+			return String(evalColumnFormula(tab.columnFormulas[col], rowData));
+		}
 		const key = getCellKey(row, col);
 		if (tab.formulas[key]) {
 			const result = evalFormula(tab.formulas[key], {
@@ -69,15 +75,20 @@
 		return String(val);
 	}
 
+	function isColumnFormula(col: string): boolean {
+		return !!tab?.columnFormulas[col];
+	}
+
 	function isFormulaCell(row: number, col: string): boolean {
 		if (!tab) return false;
-		return !!tab.formulas[getCellKey(row, col)];
+		return isColumnFormula(col) || !!tab.formulas[getCellKey(row, col)];
 	}
 
 	function getEditValue(row: number, col: string): string {
 		if (!tab) return '';
 		const key = getCellKey(row, col);
 		if (tab.formulas[key]) return tab.formulas[key];
+		if (tab.columnFormulas[col]) return tab.columnFormulas[col];
 		const rowData = rows[row];
 		if (!rowData) return '';
 		const val = rowData[col];
@@ -93,12 +104,26 @@
 		return detectFk(val as JsonPrimitive, workbook.tabs, tabId);
 	}
 
+	function handleCellMousedown(e: MouseEvent, col: string) {
+		console.log('🤖 cell mousedown', col, 'captureMode:', workbook.formulaCaptureMode);
+		if (workbook.formulaCaptureMode) {
+			e.preventDefault(); // keep input focused
+			workbook.capturedColRef = col;
+			console.log('🤖 set capturedColRef:', col);
+		}
+	}
+
 	function handleCellClick(e: MouseEvent, rowIdx: number, col: string) {
+		if (workbook.formulaCaptureMode) return;
 		if (editingCell?.row === rowIdx && editingCell?.col === col) return;
 		const fkRef = getFkRef(rowIdx, col);
 		if (fkRef) {
 			const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
 			openFkCell = { row: rowIdx, col, anchor, fkRef };
+		} else if (isColumnFormula(col)) {
+			// Select cell so FormulaBar shows the column formula — no inline edit
+			openFkCell = null;
+			workbook.selectedCell = { tabId, row: rowIdx, col };
 		} else {
 			openFkCell = null;
 			startEdit(rowIdx, col);
@@ -119,7 +144,11 @@
 		if (!tab) return;
 		const key = getCellKey(row, col);
 		if (value.startsWith('=')) {
-			workbook.setFormula(tabId, key, value);
+			if (/\{[^}]+\}/.test(value)) {
+				workbook.setColumnFormula(tabId, col, value);
+			} else {
+				workbook.setFormula(tabId, key, value);
+			}
 		} else {
 			if (tab.formulas[key]) {
 				workbook.setFormula(tabId, key, '');
@@ -134,6 +163,41 @@
 	function cancelEdit() {
 		editingCell = null;
 	}
+
+	let renamingCol = $state<string | null>(null);
+	let renameVal = $state('');
+	let renameInput = $state<HTMLInputElement | undefined>(undefined);
+
+	function startRenameCol(col: string) {
+		if (workbook.formulaCaptureMode) return;
+		renamingCol = col;
+		renameVal = col;
+		setTimeout(() => { renameInput?.focus(); renameInput?.select(); }, 0);
+	}
+
+	function commitRenameCol() {
+		if (renamingCol) workbook.renameColumn(tabId, renamingCol, renameVal.trim() || renamingCol);
+		renamingCol = null;
+	}
+
+	let addingColumn = $state(false);
+	let newColName = $state('');
+	let newColInput = $state<HTMLInputElement | undefined>(undefined);
+
+	function startAddColumn() {
+		newColName = '';
+		addingColumn = true;
+		setTimeout(() => newColInput?.focus(), 0);
+	}
+
+	function commitAddColumn() {
+		const name = newColName.trim();
+		if (name && tab && !columns.includes(name)) {
+			workbook.addColumn(tabId, name);
+		}
+		addingColumn = false;
+		newColName = '';
+	}
 </script>
 
 <div class="h-full overflow-auto">
@@ -145,12 +209,60 @@
 					>#</th
 				>
 				{#each columns as col (col)}
+					{@const isColFormula = isColumnFormula(col)}
 					<th
-						class="min-w-24 border border-gray-300 bg-gray-100 px-2 py-1 text-left font-medium text-gray-700"
+						class="min-w-24 border border-gray-300 bg-gray-100 px-2 py-1 text-left font-medium {workbook.formulaCaptureMode
+							? 'cursor-crosshair text-blue-600 hover:bg-blue-100'
+							: isColFormula
+								? 'text-teal-700'
+								: 'text-gray-700'}"
+						onmousedown={(e) => {
+							if (workbook.formulaCaptureMode) {
+								e.preventDefault();
+								workbook.capturedColRef = col;
+							}
+						}}
+						ondblclick={() => startRenameCol(col)}
 					>
-						{col}
+						{#if renamingCol === col}
+							<input
+								bind:this={renameInput}
+								bind:value={renameVal}
+								class="w-full rounded border border-blue-400 bg-white px-1 py-0 text-sm font-medium text-gray-800 outline-none"
+								onkeydown={(e) => {
+									if (e.key === 'Enter') commitRenameCol();
+									if (e.key === 'Escape') renamingCol = null;
+								}}
+								onblur={commitRenameCol}
+							/>
+						{:else}
+							{col}{#if isColFormula && !workbook.formulaCaptureMode}<span
+									class="ml-1 text-xs font-normal text-teal-400">fx</span
+								>{/if}
+						{/if}
 					</th>
 				{/each}
+				<th class="border border-gray-300 bg-gray-100 px-1 py-1">
+					{#if addingColumn}
+						<input
+							bind:this={newColInput}
+							bind:value={newColName}
+							class="w-24 rounded border border-teal-400 px-1 py-0.5 text-xs outline-none"
+							placeholder="col name"
+							onkeydown={(e) => {
+								if (e.key === 'Enter') commitAddColumn();
+								if (e.key === 'Escape') { addingColumn = false; newColName = ''; }
+							}}
+							onblur={commitAddColumn}
+						/>
+					{:else}
+						<button
+							class="rounded px-2 py-0.5 text-xs text-gray-400 hover:bg-gray-200 hover:text-gray-700"
+							onclick={startAddColumn}
+							title="Add column"
+						>+</button>
+					{/if}
+				</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -171,6 +283,7 @@
 						{@const fkRef = !isFormula ? getFkRef(rowIdx, col) : null}
 						<td
 							class="relative border border-gray-200 p-0"
+							onmousedown={(e) => handleCellMousedown(e, col)}
 							onclick={(e) => !isEditing && handleCellClick(e, rowIdx, col)}
 							ondblclick={() => handleCellDblClick(rowIdx, col)}
 						>
@@ -198,6 +311,17 @@
 					{/each}
 				</tr>
 			{/each}
+			<tr>
+				<td
+					colspan={columns.length + 2}
+					class="border border-gray-200 px-2 py-1"
+				>
+					<button
+						class="text-xs text-gray-400 hover:text-teal-600"
+						onclick={() => workbook.addRow(tabId)}
+					>+ Add row</button>
+				</td>
+			</tr>
 		</tbody>
 	</table>
 </div>
