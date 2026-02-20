@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { workbook } from '$lib/stores/workbook.svelte';
+	import { materializeTab } from '$lib/utils/formula-engine';
 	import { Button } from '$lib/components/ui/button';
 	import { Separator } from '$lib/components/ui/separator';
 	import { Undo2, Redo2, Upload, Download, FileDown } from 'lucide-svelte';
@@ -29,14 +30,16 @@
 	function exportTab() {
 		const tab = workbook.activeTab;
 		if (!tab) return;
-		const json = JSON.stringify(tab.data, null, 2);
-		download(`${tab.name}.json`, json);
+		const data = Array.isArray(tab.data) ? materializeTab(tab, workbook.tabs) : tab.data;
+		download(`${tab.name}.json`, JSON.stringify(data, null, 2));
 	}
 
 	function exportWorkbook() {
 		const obj: Record<string, unknown> = {};
 		for (const tab of workbook.tabs) {
-			obj[tab.name] = tab.data;
+			obj[tab.name] = Array.isArray(tab.data)
+				? materializeTab(tab, workbook.tabs)
+				: tab.data;
 		}
 		download('workbook.json', JSON.stringify(obj, null, 2));
 	}

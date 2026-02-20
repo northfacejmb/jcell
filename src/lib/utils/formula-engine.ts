@@ -35,6 +35,29 @@ export function evalColumnFormula(formula: string, rowData: JsonObject): JsonPri
 	}
 }
 
+export function materializeTab(tab: Tab, allTabs: Tab[]): JsonObject[] {
+	if (!Array.isArray(tab.data)) return [];
+	const rows = tab.data as JsonObject[];
+	return rows.map((row) => {
+		const out: JsonObject = { ...row };
+		// Apply column formulas
+		for (const [col, formula] of Object.entries(tab.columnFormulas)) {
+			out[col] = evalColumnFormula(formula, row);
+		}
+		// Apply per-cell formulas
+		for (const [key, formula] of Object.entries(tab.formulas)) {
+			const match = key.match(/^(\d+):(.+)$/);
+			if (!match) continue;
+			const rowIdx = parseInt(match[1]);
+			const col = match[2];
+			if (rows[rowIdx] === row) {
+				out[col] = evalFormula(formula, { tabs: allTabs, activeTab: tab, rowData: row });
+			}
+		}
+		return out;
+	});
+}
+
 export function evalFormula(formula: string, context: EvalContext): JsonPrimitive | '#ERR' {
 	try {
 		// Strip leading "="
