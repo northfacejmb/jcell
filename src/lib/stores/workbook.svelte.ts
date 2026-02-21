@@ -38,6 +38,7 @@ export interface Tab {
 	formulas: Record<string, string>;
 	columnFormulas: Record<string, string>;
 	columnTypes: Record<string, ColumnTypeSpec>;
+	viewMode?: 'grid' | 'tree';
 }
 
 export function inferColumnTypes(data: JsonValue): Record<string, ColumnTypeSpec> {
@@ -86,6 +87,7 @@ function makeId(): string {
 class WorkbookStore {
 	tabs = $state<Tab[]>([]);
 	activeTabId = $state<string>('');
+	viewMode = $state<'grid' | 'tree'>('grid');
 	private history = $state<Tab[][]>([]);
 	private future = $state<Tab[][]>([]);
 	selectedCell = $state<{ tabId: string; row: number; col: string } | null>(null);
@@ -305,6 +307,29 @@ class WorkbookStore {
 		const next = this.future[0];
 		this.future = this.future.slice(1);
 		this.tabs = next;
+	}
+
+	setTabViewMode(tabId: string, mode: 'grid' | 'tree'): void {
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (tab) tab.viewMode = mode;
+	}
+
+	deleteTreeNode(tabId: string, path: string[]): void {
+		this.snapshot();
+		const tab = this.tabs.find((t) => t.id === tabId);
+		if (!tab || path.length === 0) return;
+		let current: JsonValue = tab.data;
+		for (let i = 0; i < path.length - 1; i++) {
+			if (current === null || typeof current !== 'object') return;
+			current = (current as JsonObject)[path[i]];
+		}
+		const lastKey = path[path.length - 1];
+		if (Array.isArray(current)) {
+			const idx = parseInt(lastKey);
+			if (!isNaN(idx)) (current as JsonValue[]).splice(idx, 1);
+		} else if (current && typeof current === 'object') {
+			delete (current as JsonObject)[lastKey];
+		}
 	}
 }
 

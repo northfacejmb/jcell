@@ -7,7 +7,8 @@
 	import TreeView from '$lib/components/TreeView.svelte';
 
 	const activeTab = $derived(workbook.activeTab);
-	const isGrid = $derived(Array.isArray(activeTab?.data));
+	const isArrayData = $derived(Array.isArray(activeTab?.data));
+	const isTreeMode = $derived(workbook.viewMode === 'tree');
 </script>
 
 <svelte:window
@@ -24,15 +25,29 @@
 
 <div class="flex h-screen flex-col">
 	<Toolbar />
-	<FormulaBar />
+	{#if !isTreeMode && isArrayData}
+		<FormulaBar />
+	{/if}
 	<div class="min-h-0 flex-1 overflow-hidden">
-		{#if activeTab}
-			{#if isGrid}
+		{#if isTreeMode}
+			<!-- Unified tree view: all tabs stacked, no tab bar -->
+			<div class="h-full overflow-auto p-4 font-mono text-sm">
+				{#each workbook.tabs as tab (tab.id)}
+					<div class="mb-6">
+						<div class="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-400">{tab.name}</div>
+						<TreeView tabId={tab.id} />
+					</div>
+				{/each}
+			</div>
+		{:else if activeTab}
+			{#if isArrayData && (activeTab.viewMode === 'grid' || activeTab.viewMode === undefined)}
 				<GridView tabId={activeTab.id} />
 			{:else}
 				<TreeView tabId={activeTab.id} />
 			{/if}
 		{/if}
 	</div>
-	<TabBar />
+	{#if !isTreeMode}
+		<TabBar />
+	{/if}
 </div>

@@ -4,7 +4,11 @@
 	import { materializeTab } from '$lib/utils/formula-engine';
 	import { Button } from '$lib/components/ui/button';
 	import { Separator } from '$lib/components/ui/separator';
-	import { Undo2, Redo2, Upload, Download, FileDown } from 'lucide-svelte';
+	import { Undo2, Redo2, Upload, Download, FileDown, Table, ListTree } from 'lucide-svelte';
+
+	const activeTab = $derived(workbook.activeTab);
+	const isArrayData = $derived(Array.isArray(activeTab?.data));
+	const viewMode = $derived(workbook.viewMode);
 
 	let fileInput: HTMLInputElement;
 	let importError = $state('');
@@ -98,6 +102,24 @@
 		<FileDown size={14} />
 		Export All
 	</Button>
+
+	<Separator orientation="vertical" class="h-5" />
+	<div class="flex overflow-hidden rounded border border-gray-200">
+		<button
+			class="rounded-none border-r border-gray-200 px-2 py-1 hover:bg-gray-50 {viewMode === 'grid' ? 'bg-gray-100 text-gray-900' : 'text-gray-400'}"
+			onclick={() => (workbook.viewMode = 'grid')}
+			title="Grid view"
+		>
+			<Table size={14} />
+		</button>
+		<button
+			class="rounded-none px-2 py-1 hover:bg-gray-50 {viewMode === 'tree' ? 'bg-gray-100 text-gray-900' : 'text-gray-400'}"
+			onclick={() => (workbook.viewMode = 'tree')}
+			title="Tree view"
+		>
+			<ListTree size={14} />
+		</button>
+	</div>
 
 	{#if importError}
 		<span class="ml-2 text-xs text-red-500">{importError}</span>
