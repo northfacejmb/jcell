@@ -7,15 +7,17 @@
 		typeSpec?: ColumnTypeSpec;
 		oncommit: (value: string) => void;
 		oncancel: () => void;
+		onnavigate?: (dir: 'up' | 'down' | 'left' | 'right') => void;
 	}
 
-	let { value: initialValue, isFormula = false, typeSpec, oncommit, oncancel }: Props = $props();
+	let { value: initialValue, isFormula = false, typeSpec, oncommit, oncancel, onnavigate }: Props = $props();
 
 	let value = $state(initialValue);
 	let isFormulaMode = $derived(isFormula || value.startsWith('='));
 	let el = $state<HTMLInputElement | undefined>();
 	let userModified = $state(false);
 	let validationError = $state(false);
+	let committed = $state(false);
 
 	$effect(() => {
 		el?.focus();
@@ -72,19 +74,25 @@
 		return true;
 	}
 
-	function tryCommit() {
+	function tryCommit(dir?: 'up' | 'down' | 'left' | 'right') {
+		if (committed) return;
 		if (validate(value)) {
+			committed = true;
 			validationError = false;
 			oncommit(value);
+			if (dir) onnavigate?.(dir);
 		} else {
 			validationError = true;
 		}
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
+		if (e.key === 'Tab') {
 			e.preventDefault();
-			tryCommit();
+			tryCommit(e.shiftKey ? 'left' : 'right');
+		} else if (e.key === 'Enter') {
+			e.preventDefault();
+			tryCommit('down');
 		} else if (e.key === 'Escape') {
 			e.preventDefault();
 			oncancel();
@@ -103,7 +111,7 @@
 	{value}
 	oninput={handleInput}
 	onkeydown={handleKeydown}
-	onblur={tryCommit}
+	onblur={() => tryCommit()}
 	class="w-full bg-white px-1 py-0.5 text-sm outline outline-2 outline-offset-0 {validationError
 		? 'text-red-700 outline-red-500'
 		: isFormulaMode

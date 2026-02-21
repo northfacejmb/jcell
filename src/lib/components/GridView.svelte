@@ -23,6 +23,8 @@
 	let { tabId }: Props = $props();
 
 	let editingCell = $state<{ row: number; col: string } | null>(null);
+	let editingInitialValue = $state<string | undefined>(undefined);
+	let containerEl = $state<HTMLDivElement | undefined>();
 	let openFkCell = $state<{ row: number; col: string; anchor: DOMRect; fkRef: FkRef } | null>(null);
 	let openTypePicker = $state<{ col: string; anchor: DOMRect } | null>(null);
 
@@ -265,7 +267,8 @@
 			openFkCell = { row: rowIdx, col, anchor, fkRef };
 		} else {
 			openFkCell = null;
-			startEdit(rowIdx, col);
+			workbook.selectedCell = { tabId, row: rowIdx, col };
+			containerEl?.focus();
 		}
 	}
 
@@ -301,8 +304,77 @@
 	}
 
 	function startEdit(row: number, col: string) {
+		editingInitialValue = undefined;
 		editingCell = { row, col };
 		workbook.selectedCell = { tabId, row, col };
+	}
+
+	function startEditWithChar(row: number, col: string, char: string) {
+		const typeSpec = getTypeSpec(col);
+		if (typeSpec?.constraints?.locked) return;
+		if (typeSpec?.kind === 'formula' || isColumnFormula(col)) return;
+		if (usePicker(typeSpec)) { startEdit(row, col); return; }
+		editingInitialValue = char;
+		editingCell = { row, col };
+		workbook.selectedCell = { tabId, row, col };
+	}
+
+	function navigateCell(fromRow: number, fromCol: string, dir: 'up' | 'down' | 'left' | 'right') {
+		const colIdx = columns.indexOf(fromCol);
+		let newRow = fromRow;
+		let newColIdx = colIdx;
+		if (dir === 'up') newRow = Math.max(0, fromRow - 1);
+		if (dir === 'down') newRow = Math.min(rows.length - 1, fromRow + 1);
+		if (dir === 'left') newColIdx = Math.max(0, colIdx - 1);
+		if (dir === 'right') newColIdx = Math.min(columns.length - 1, colIdx + 1);
+		const newCol = columns[newColIdx];
+		workbook.selectedCell = { tabId, row: newRow, col: newCol };
+		editingCell = null;
+		editingInitialValue = undefined;
+		containerEl?.focus();
+		scrollCellIntoView(newRow, newCol);
+	}
+
+	function scrollCellIntoView(row: number, col: string) {
+		containerEl
+			?.querySelector(`[data-cell="${row}:${col}"]`)
+			?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	}
+
+	function handleGridKeydown(e: KeyboardEvent) {
+		if (editingCell) return;
+		const target = e.target as HTMLElement;
+		if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return;
+		const sel = workbook.selectedCell;
+		if (!sel || sel.tabId !== tabId) return;
+
+		if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+			e.preventDefault();
+			const dir = e.key.replace('Arrow', '').toLowerCase() as 'up' | 'down' | 'left' | 'right';
+			navigateCell(sel.row, sel.col, dir);
+			return;
+		}
+		if (e.key === 'Enter' || e.key === 'F2') {
+			e.preventDefault();
+			startEdit(sel.row, sel.col);
+			return;
+		}
+		if (e.key === 'Tab') {
+			e.preventDefault();
+			navigateCell(sel.row, sel.col, e.shiftKey ? 'left' : 'right');
+			return;
+		}
+		if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+			e.preventDefault();
+			startEditWithChar(sel.row, sel.col, e.key);
+			return;
+		}
+		if (e.key === 'Delete' || e.key === 'Backspace') {
+			const typeSpec = getTypeSpec(sel.col);
+			if (!typeSpec?.constraints?.locked && !isFormulaCell(sel.row, sel.col)) {
+				workbook.setCell(tabId, sel.row, sel.col, '');
+			}
+		}
 	}
 
 	function commitEdit(row: number, col: string, value: string) {
@@ -324,6 +396,8 @@
 				workbook.setFormula(tabId, key, value);
 			}
 			editingCell = null;
+			editingInitialValue = undefined;
+			containerEl?.focus();
 			return;
 		}
 		// Type validation
@@ -346,6 +420,8 @@
 				const arr = value.split(',').map((s) => s.trim()).filter(Boolean);
 				workbook.setCell(tabId, row, col, arr);
 				editingCell = null;
+				editingInitialValue = undefined;
+				containerEl?.focus();
 				return;
 			}
 		}
@@ -354,15 +430,21 @@
 		const parsed: JsonValue = value === '' ? '' : !isNaN(num) && value !== '' ? num : value;
 		workbook.setCell(tabId, row, col, parsed);
 		editingCell = null;
+		editingInitialValue = undefined;
+		containerEl?.focus();
 	}
 
 	function commitArrayEdit(row: number, col: string, value: string[]) {
 		workbook.setCell(tabId, row, col, value);
 		editingCell = null;
+		editingInitialValue = undefined;
+		containerEl?.focus();
 	}
 
 	function cancelEdit() {
 		editingCell = null;
+		editingInitialValue = undefined;
+		containerEl?.focus();
 	}
 
 	let renamingCol = $state<string | null>(null);
@@ -416,7 +498,14 @@
 	};
 </script>
 
-<div class="h-full overflow-auto">
+<div
+	class="h-full overflow-auto outline-none"
+	tabindex="0"
+	bind:this={containerEl}
+	onkeydown={handleGridKeydown}
+	role="grid"
+	aria-label="Spreadsheet grid"
+>
 	<table class="w-full border-collapse text-sm">
 		<thead class="sticky top-0 z-10 bg-gray-100">
 			<tr>
@@ -508,8 +597,10 @@
 						{@const isInvalid = invalidCells.has(cellKey)}
 						{@const rawVal = rows[rowIdx]?.[col]}
 						{@const fkRef = !isFormula && !isEditing ? getFkRef(rowIdx, col) : null}
+						{@const isSelected = !isEditing && workbook.selectedCell?.tabId === tabId && workbook.selectedCell?.row === rowIdx && workbook.selectedCell?.col === col}
 						<td
-							class="relative border border-gray-200 p-0 {isInvalid ? 'bg-red-50' : ''}"
+							class="relative border p-0 {isSelected ? 'border-blue-500 z-[1]' : 'border-gray-200'} {isInvalid ? 'bg-red-50' : ''}"
+							data-cell="{rowIdx}:{col}"
 							onmousedown={(e) => handleCellMousedown(e, col)}
 							onclick={(e) => !isEditing && handleCellClick(e, rowIdx, col)}
 							ondblclick={() => handleCellDblClick(rowIdx, col)}
@@ -532,11 +623,12 @@
 								/>
 							{:else}
 								<CellEditor
-									value={getEditValue(rowIdx, col)}
+									value={editingInitialValue !== undefined ? editingInitialValue : getEditValue(rowIdx, col)}
 									{isFormula}
 									{typeSpec}
 									oncommit={(v) => commitEdit(rowIdx, col, v)}
 									oncancel={cancelEdit}
+									onnavigate={(dir) => navigateCell(rowIdx, col, dir)}
 								/>
 							{/if}
 						{:else if typeSpec?.kind === 'boolean'}
